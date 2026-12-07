@@ -149,6 +149,50 @@ class PlutoProvider(BaseProvider):
 
     # ── Stream URL construction ───────────────────────────────────────────────
 
+    def _warm_stitch(self, url: str) -> str:
+        """Poll the stitch URL until its variant playlist carries segments.
+
+        Fresh sessions serve segment-less variant playlists for a few
+        seconds; clients that probe immediately (ffmpeg's HLS demuxer)
+        abort with 'Empty segment' and playback fails. Poll
+        master -> first variant until segments appear so the 302 hands
+        the client an already-warm stitch. Bounded; on any error returns
+        the URL unchanged (warmup is best-effort).
+        """
+        import time as _time
+
+        deadline = _time.monotonic() + 8
+        attempt = 0
+        while _time.monotonic() < deadline:
+            attempt += 1
+            try:
+                resp = self.session.get(url, timeout=self.get_timeout())
+                if resp.status_code != 200:
+                    self.logger.warning(f"stitch warmup: master HTTP {resp.status_code}")
+                    return url
+                first = next(
+                    (l.strip() for l in resp.text.splitlines()
+                     if l.strip() and not l.startswith('#')),
+                    '',
+                )
+                if not first:
+                    return url
+                variant = self.session.get(
+                    urllib.parse.urljoin(resp.url, first),
+                    timeout=self.get_timeout(),
+                )
+                if variant.status_code == 200 and '#EXTINF' in variant.text:
+                    if attempt > 1:
+                        self.logger.info(f"stitch warm: {attempt} polls")
+                    return url
+            except Exception as exc:
+                self.logger.warning(f"stitch warmup error (continuing): {exc}")
+                return url
+            _time.sleep(1.0)
+        self.logger.warning("stitch warmup: no segments after 8s — handing off anyway")
+        return url
+
+
     def _build_stream_url(self, channel: dict) -> str:
         """
         Build v2 HLS stream URL from boot data + channel.stitched.path.
@@ -472,7 +516,7 @@ class PlutoProvider(BaseProvider):
                 return None
             if not self._get_session() or not self._stitcher_host:
                 return None
-            return self._build_stream_url(ch)
+            return self._warm_stitch(self._build_stream_url(ch))
 
         if not channel_id.startswith("vod:"):
             return None
