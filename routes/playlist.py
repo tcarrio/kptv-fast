@@ -54,7 +54,11 @@ def create_blueprint(channel_manager) -> Blueprint:
                 extinf = '#EXTINF:-1 ' + ' '.join(attrs) + f',{display_name}'
                 stream_url = ch.get('stream_url', '')
                 if stream_url.startswith('/play/'):
-                    stream_url = base_url + stream_url
+                    # Append a fake .m3u8 path suffix: consumers (Dispatcharr)
+                    # classify stream type by URL substring, and unsuffixed
+                    # resolver URLs get misread as raw TS. routes/play.py
+                    # strips the suffix before resolving.
+                    stream_url = base_url + stream_url + '.m3u8'
                 lines.extend([extinf, stream_url, ''])
 
             filename = f'{provider_filter}-playlist.m3u' if provider_filter else 'playlist.m3u'

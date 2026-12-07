@@ -24,6 +24,11 @@ def create_blueprint(channel_manager) -> Blueprint:
         if prov is None:
             return Response(f"Unknown provider: {provider}", status=404, mimetype='text/plain')
 
+        # strip the .m3u8 hint suffix appended at playlist emission
+        # (stream-type classification hint for URL-substring consumers)
+        if channel_id.endswith('.m3u8'):
+            channel_id = channel_id[:-len('.m3u8')]
+
         try:
             url = prov.resolve_stream(channel_id)
         except Exception as exc:
